@@ -36,8 +36,6 @@ interface AdminStore {
 
 const API_URL = API.ADMIN;
 
-// FIX: Safe string sort — reviewedAt is "yyyy-MM-dd HH:mm" which sorts correctly
-// as a string without converting to Date (avoids NaN from malformed timestamps)
 const sortApprovals = (approvals: ApprovalRecord[]) =>
   [...approvals].sort((a, b) => {
     const dateDiff = b.reviewedAt.localeCompare(a.reviewedAt);
