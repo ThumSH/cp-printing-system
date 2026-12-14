@@ -43,6 +43,8 @@ import CustomerRegistrationPage from './pages/admin/CustomerRegistrationPage';
 import ReportCenterPage from './pages/report/ReportCenterPage';
 import WorkerCutReportSearchPage from './pages/worker/WorkerCutReportSearchPage';
 import WorkerProductionReportPage from './pages/worker/WorkerProductionReportPage';
+import InvoiceSettlementPage from './pages/invoice/InvoiceSettlementPage';
+import CustomerReceivablesPage from './pages/invoice/CustomerReceivablesPage';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -100,17 +102,37 @@ function App() {
                 <InvoicePage />
               </RoleRoute>
             } />
+
             <Route path="search" element={
               <RoleRoute allowedRoles={['Admin', 'SuperAdmin','Accounts']}>
                 <InvoiceSearchPage />
               </RoleRoute>
             } />
+
+              <Route
+              path="settle"
+              element={
+                <RoleRoute allowedRoles={['Admin', 'SuperAdmin', 'Accounts']}>
+                  <InvoiceSettlementPage />
+                </RoleRoute>
+              }
+            />
+
+            <Route
+  path="receivables"
+  element={
+    <RoleRoute allowedRoles={['Admin', 'SuperAdmin', 'Accounts']}>
+      <CustomerReceivablesPage />
+    </RoleRoute>
+  }
+/>
             <Route path=":id" element={
               <RoleRoute allowedRoles={['Admin', 'SuperAdmin','Accounts']}>
                 <InvoiceDetailPage />
               </RoleRoute>
             } />
           </Route>
+
 
            <Route path="superadmin/invoice-security" element={
             <RoleRoute allowedRoles={['SuperAdmin']}>

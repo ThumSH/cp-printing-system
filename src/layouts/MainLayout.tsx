@@ -136,6 +136,13 @@ const NAV_GROUPS: NavGroup[] = [
       { name: 'Customers', href: '/admin/customers', icon: Users, roles: ['Accounts'] },
       { name: 'Report', href: '/report', icon: Receipt, roles: ['Accounts'] },
       { name: 'Report Search', href: '/report-search', icon: Search, roles: ['Accounts'] },
+       { name: 'Settle Invoice', href: '/invoice/settle', icon: ClipboardCheck, roles: ['Accounts'] },
+       {
+  name: 'Customer Receivables',
+  href: '/invoice/receivables',
+  icon: History,
+  roles: ['Accounts']
+},
     ],
   },
 ];
