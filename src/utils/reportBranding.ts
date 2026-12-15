@@ -31,7 +31,7 @@ export async function addCompanyLogoToSheet(
   });
   const id = workbook.addImage({ base64: dataUrl, extension: 'png' });
   sheet.getRow(1).height = 59;
-  sheet.addImage(id, { tl: { col: 0.12, row: 0.08 }, ext: { width: 80, height: 80 } });
+  sheet.addImage(id, { tl: { col: 0.12, row: 0.08 }, ext: { width: 72, height: 72 } });
 }
 
 // Wait briefly for the image before opening the system print/Save PDF dialog.

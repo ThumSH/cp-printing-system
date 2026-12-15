@@ -149,6 +149,12 @@ const NAV_GROUPS: NavGroup[] = [
   icon: FileText,
   roles: ['Accounts'],
 },
+{
+  name: 'Settlement Receipt History',
+  href: '/invoice/settlement-history',
+  icon: History,
+  roles: ['Accounts'],
+},
     ],
   },
 ];

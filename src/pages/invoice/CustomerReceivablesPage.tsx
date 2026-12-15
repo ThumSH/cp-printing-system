@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, FileSearch, History, Loader2, RefreshCw } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, FileSpreadsheet, History, Loader2, Printer, RefreshCw, Search } from 'lucide-react';
 import { getCustomers } from '../../services/customerService';
-import { getCustomerSettlementHistory } from '../../services/invoiceSettlementService';
 import { getCustomerReceivables } from '../../services/invoiceReceivablesService';
 import InvoicePaymentBadge from '../../components/invoice/InvoicePaymentBadge';
 import type { Customer } from '../../types/customer';
-import type { InvoiceSettlementReceipt } from '../../types/invoiceSettlement';
 import type { CustomerReceivables, CustomerReceivableInvoice } from '../../types/invoiceReceivables';
+import { printCustomerReceivablesInvoices, exportCustomerReceivablesExcel } from '../../utils/customerReceivablesExports';
 
-type ViewFilter = 'All' | 'Unpaid' | 'Settled' | 'NeedsReview';
+type ViewFilter = 'All' | 'Unpaid' | 'Settled' | 'NeedsReview' | 'NoAmountDue';
 
 function todayLocalISO(): string {
   const now = new Date();
@@ -32,6 +31,7 @@ const allFilters: { value: ViewFilter; label: string }[] = [
   { value: 'Unpaid', label: 'Outstanding' },
   { value: 'Settled', label: 'Settled' },
   { value: 'NeedsReview', label: 'Needs review' },
+  { value: 'NoAmountDue', label: 'No amount due' },
 ];
 
 function currencyTotal(value: number, currency: string): string {
@@ -45,12 +45,14 @@ export default function CustomerReceivablesPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loadingCustomers, setLoadingCustomers] = useState(true);
   const [report, setReport] = useState<CustomerReceivables | null>(null);
-  const [receipts, setReceipts] = useState<InvoiceSettlementReceipt[]>([]);
   const [loadingReport, setLoadingReport] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<ViewFilter>('All');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
+  const [searchDraft, setSearchDraft] = useState('');
+  const [invoiceSearch, setInvoiceSearch] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -73,7 +75,6 @@ export default function CustomerReceivablesPage() {
     let active = true;
     if (!customerId) {
       setReport(null);
-      setReceipts([]);
       setError('');
       return () => { active = false; };
     }
@@ -81,17 +82,12 @@ export default function CustomerReceivablesPage() {
       setLoadingReport(true);
       setError('');
       try {
-        const [result, history] = await Promise.all([
-          getCustomerReceivables(customerId, asOf),
-          getCustomerSettlementHistory(customerId),
-        ]);
+        const result = await getCustomerReceivables(customerId, asOf);
         if (!active) return;
         setReport(result);
-        setReceipts(history);
       } catch (caught) {
         if (!active) return;
         setReport(null);
-        setReceipts([]);
         setError(caught instanceof Error ? caught.message : 'Unable to load customer receivables.');
       } finally {
         if (active) setLoadingReport(false);
@@ -102,24 +98,53 @@ export default function CustomerReceivablesPage() {
   }, [customerId, asOf, refreshKey]);
 
   // Only filter the displayed invoice table by invoice date.
-  // Existing receivables summaries and receipt history remain unchanged.
+  // Existing receivables summaries remain unchanged; history is on a separate page.
   const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
   const visibleInvoices = useMemo(() => {
     const invoices = report?.invoices ?? [];
     if (invalidDateRange) return [];
     return invoices.filter((invoice) => {
       if (filter !== 'All' && invoice.status !== filter) return false;
+      if (selectedInvoiceId && invoice.invoiceId !== selectedInvoiceId) return false;
+      if (invoiceSearch && !invoice.invoiceNumber.toLowerCase().includes(invoiceSearch.toLowerCase())) return false;
       const date = invoice.invoiceDate;
       if ((fromDate || toDate) && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
       if (fromDate && date < fromDate) return false;
       if (toDate && date > toDate) return false;
       return true;
     });
-  }, [report, filter, fromDate, toDate, invalidDateRange]);
+  }, [report, filter, fromDate, toDate, selectedInvoiceId, invoiceSearch, invalidDateRange]);
+
+  const invoiceOptions = useMemo(() => [...(report?.invoices ?? [])].sort((a, b) =>
+    a.invoiceNumber.localeCompare(b.invoiceNumber)), [report]);
 
   const unpaidCount = report?.invoices.filter((i) => i.status === 'Unpaid').length ?? 0;
   const paidCount = report?.invoices.filter((i) => i.status === 'Settled').length ?? 0;
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
+
+  function exportInput() {
+    if (!report || !selectedCustomer) throw new Error('Select a customer first.');
+    if (invalidDateRange) throw new Error('Choose a valid invoice date range.');
+    return {
+      customerCode: selectedCustomer.customerCode,
+      customerName: selectedCustomer.customerName,
+      asOfDate: asOf,
+      fromDate, toDate,
+      statusLabel: allFilters.find(item => item.value === filter)?.label || 'All invoices',
+      invoiceLabel: selectedInvoiceId
+        ? invoiceOptions.find(item => item.invoiceId === selectedInvoiceId)?.invoiceNumber || selectedInvoiceId
+        : invoiceSearch || 'All',
+      rows: visibleInvoices,
+    };
+  }
+  function handlePrint() {
+    try { printCustomerReceivablesInvoices(exportInput()); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to print invoice report.'); }
+  }
+  async function handleExcel() {
+    try { await exportCustomerReceivablesExcel(exportInput()); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to export invoice report.'); }
+  }
 
   return (
     <div className="space-y-5">
@@ -130,12 +155,15 @@ export default function CustomerReceivablesPage() {
             <h1 className="text-xl font-black text-slate-900">Customer Receivables</h1>
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            Customer invoice history, receipts, outstanding balances and aged receivables.
+            Customer invoice history, outstanding balances and aged receivables.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link to="/invoice/settle" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">
             Settle Invoice
+          </Link>
+          <Link to={`/invoice/settlement-history${customerId ? `?customerId=${encodeURIComponent(customerId)}` : ''}`} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50">
+            <History className="h-4 w-4" /> Settlement History
           </Link>
           <Link to="/invoice/search" className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50">
             <ArrowLeft className="h-4 w-4" /> Invoice Search
@@ -147,7 +175,7 @@ export default function CustomerReceivablesPage() {
         <div className="flex flex-wrap items-end gap-4">
           <label className="min-w-64 flex-1 text-xs font-bold text-slate-600">
             Customer
-            <select value={customerId} disabled={loadingCustomers} onChange={(e) => { setCustomerId(e.target.value); setFilter('All'); }}
+            <select value={customerId} disabled={loadingCustomers} onChange={(e) => { setCustomerId(e.target.value); setFilter('All'); setSelectedInvoiceId(''); setSearchDraft(''); setInvoiceSearch(''); }}
               className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900">
               <option value="">{loadingCustomers ? 'Loading customers...' : 'Select customer'}</option>
               {customers.map((c) => <option key={c.id} value={c.id}>{c.customerCode} — {c.customerName}</option>)}
@@ -184,46 +212,25 @@ export default function CustomerReceivablesPage() {
             {report.needsReviewCount > 0 && <span className="rounded-lg bg-red-50 px-3 py-2 text-sm font-bold text-red-700">{report.needsReviewCount} invoice(s) need amount review</span>}
           </div>
 
-         
-<div className="grid grid-cols-1 gap-4">
-  {report.currencySummaries
-    .filter((summary) => summary.currency === 'USD')
-    .map((summary) => (
-      <section
-        key={summary.currency}
-        className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-      >
-        <div className="mb-3 text-sm font-black text-slate-800">
-          {summary.currency} Summary
-        </div>
-
-        <div className="grid grid-cols-3 gap-3">
-          <Metric
-            label="Invoiced"
-            value={currencyTotal(summary.totalInvoiced, summary.currency)}
-          />
-          <Metric
-            label="Paid"
-            value={currencyTotal(summary.totalPaid, summary.currency)}
-          />
-          <Metric
-            label="Outstanding"
-            value={currencyTotal(summary.outstanding, summary.currency)}
-            highlight
-          />
-        </div>
-
-        <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs sm:grid-cols-5">
-          <AgeMetric label="Not due" value={summary.notDue} />
-          <AgeMetric label="0–30" value={summary.days0To30} />
-          <AgeMetric label="31–60" value={summary.days31To60} />
-          <AgeMetric label="61–90" value={summary.days61To90} />
-          <AgeMetric label="90+ days" value={summary.over90Days} />
-        </div>
-      </section>
-    ))}
-</div>
-
+          <div className="grid grid-cols-1 gap-4">
+            {report.currencySummaries.filter((summary) => summary.currency === 'USD').map((summary) => (
+              <section key={summary.currency} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-3 text-sm font-black text-slate-800">{summary.currency} Summary</div>
+                <div className="grid grid-cols-3 gap-3">
+                  <Metric label="Invoiced" value={currencyTotal(summary.totalInvoiced, summary.currency)} />
+                  <Metric label="Paid" value={currencyTotal(summary.totalPaid, summary.currency)} />
+                  <Metric label="Outstanding" value={currencyTotal(summary.outstanding, summary.currency)} highlight />
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs sm:grid-cols-5">
+                  <AgeMetric label="Not due" value={summary.notDue} />
+                  <AgeMetric label="0–30" value={summary.days0To30} />
+                  <AgeMetric label="31–60" value={summary.days31To60} />
+                  <AgeMetric label="61–90" value={summary.days61To90} />
+                  <AgeMetric label="90+ days" value={summary.over90Days} />
+                </div>
+              </section>
+            ))}
+          </div>
 
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -252,6 +259,32 @@ export default function CustomerReceivablesPage() {
                 <select aria-label="Filter invoices" value={filter} onChange={(e) => setFilter(e.target.value as ViewFilter)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
                   {allFilters.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
                 </select>
+                <label className="text-xs font-bold text-slate-600">Choose invoice
+                  <select aria-label="Choose invoice" value={selectedInvoiceId}
+                    onChange={(e) => { setSelectedInvoiceId(e.target.value); setInvoiceSearch(''); setSearchDraft(''); }}
+                    className="mt-1 block max-w-60 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
+                    <option value="">All invoices</option>
+                    {invoiceOptions.map((invoice) => <option key={invoice.invoiceId} value={invoice.invoiceId}>{invoice.invoiceNumber}</option>)}
+                  </select>
+                </label>
+                <form onSubmit={(e) => { e.preventDefault(); setInvoiceSearch(searchDraft.trim()); setSelectedInvoiceId(''); }}
+                  className="flex items-end gap-1">
+                  <label className="text-xs font-bold text-slate-600">Search invoice
+                    <input aria-label="Search invoice number" value={searchDraft} onChange={(e) => setSearchDraft(e.target.value)}
+                      placeholder="Invoice number" className="mt-1 block w-44 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal" />
+                  </label>
+                  <button type="submit" className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white">
+                    <Search className="h-4 w-4" /> Search
+                  </button>
+                </form>
+                <button type="button" onClick={handlePrint} disabled={invalidDateRange || !report || loadingReport}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-40">
+                  <Printer className="h-4 w-4" /> Print
+                </button>
+                <button type="button" onClick={() => void handleExcel()} disabled={invalidDateRange || !report || loadingReport}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-40">
+                  <FileSpreadsheet className="h-4 w-4" /> Export Excel
+                </button>
               </div>
             </div>
             {invalidDateRange && (
@@ -259,9 +292,9 @@ export default function CustomerReceivablesPage() {
                 From Date must be on or before To Date.
               </p>
             )}
-            {(fromDate || toDate) && !invalidDateRange && (
+            {(fromDate || toDate || filter !== 'All' || selectedInvoiceId || invoiceSearch) && !invalidDateRange && (
               <p className="px-5 pt-3 text-xs text-slate-500">
-                Showing {visibleInvoices.length} of {report.invoices.length} invoices by invoice date. Summary totals above remain unchanged.
+                Showing {visibleInvoices.length} of {report.invoices.length} invoices matching the selected filters. Summary totals above remain unchanged.
               </p>
             )}
             <div className="overflow-x-auto">
@@ -283,32 +316,7 @@ export default function CustomerReceivablesPage() {
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4"><FileSearch className="h-4 w-4 text-blue-600" /><h2 className="text-sm font-black text-slate-800">Settlement Receipt History</h2></div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-200 text-sm">
-                <thead className="bg-slate-50 text-left text-[11px] font-black uppercase text-slate-500"><tr>
-                  <th className="px-4 py-3">Payment Date</th><th className="px-4 py-3">Receipt No.</th><th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3">Method</th><th className="px-4 py-3">Invoices Settled</th>
-                  <th className="px-4 py-3 text-right">Amount Paid</th><th className="px-4 py-3">Recorded By</th>
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100">
-                  {receipts.map((receipt) => (
-                    <tr key={receipt.id}>
-                      <td className="px-4 py-3">{displayDate(receipt.paymentDate)}</td>
-                      <td className="px-4 py-3">{receipt.receiptNumber || '—'}</td>
-                      <td className="px-4 py-3">{receipt.reference || '—'}</td>
-                      <td className="px-4 py-3">{receipt.paymentMethod}</td>
-                      <td className="px-4 py-3">{receipt.items.map((i) => i.invoiceNumber).join(', ')}</td>
-                      <td className="px-4 py-3 text-right font-bold">{currencyTotal(receipt.totalPaid, receipt.currency)}</td>
-                      <td className="px-4 py-3">{receipt.recordedBy || '—'}</td>
-                    </tr>
-                  ))}
-                  {receipts.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">No settlement receipts recorded for this customer.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </section>
+
         </>
       )}
     </div>
