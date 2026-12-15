@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
-import type { OutstandingReport } from '../utils/outstandingPrintReport';
-import { displayOutstandingDate } from '../utils/outstandingPrintReport';
+import { addCompanyLogoToSheet } from './reportBranding';
+import type { OutstandingReport } from './outstandingPrintReport';
+import { displayOutstandingDate, displayOutstandingInvoiceDateRange } from './outstandingPrintReport';
 
 // Export the exact same outstanding rows/totals as the Print button.
 export async function exportOutstandingExcel(report: OutstandingReport): Promise<void> {
@@ -16,14 +17,16 @@ export async function exportOutstandingExcel(report: OutstandingReport): Promise
     { key: 'd31', width: 16 }, { key: 'd61', width: 16 },
     { key: 'over90', width: 20 }, { key: 'amountDue', width: 20 },
   ];
-  sheet.mergeCells('A1:H1'); sheet.getCell('A1').value = 'COLOUR PLUS PRINTING SYSTEMS (PVT) LTD';
+  sheet.mergeCells('C1:H1'); sheet.getCell('C1').value = 'COLOUR PLUS PRINTING SYSTEMS (PVT) LTD';
   sheet.mergeCells('A2:H2'); sheet.getCell('A2').value = 'AGED RECEIVABLES';
   sheet.mergeCells('A3:H3'); sheet.getCell('A3').value = `As of ${displayOutstandingDate(report.asOfDate)}`;
   sheet.mergeCells('A4:H4'); sheet.getCell('A4').value = `Customer: ${report.customerCode} — ${report.customerName}`;
-  sheet.mergeCells('A5:H5'); sheet.getCell('A5').value = `Currency: ${report.currency} | Current outstanding-invoice snapshot`;
+  sheet.mergeCells('A5:H5'); sheet.getCell('A5').value = `Currency: ${report.currency}`;
+  sheet.mergeCells('A6:H6'); sheet.getCell('A6').value = displayOutstandingInvoiceDateRange(report);
   sheet.getRow(1).font = { bold: true, size: 15 };
   sheet.getRow(2).font = { bold: true, size: 13 };
   sheet.getRow(4).font = { bold: true };
+  await addCompanyLogoToSheet(book, sheet);
   const header = sheet.getRow(7);
   header.values = ['Customer ID / Customer', 'Invoice/CM #', 'Not Due', '0–30', '31–60', '61–90', 'Over 90 days', 'Amount Due'];
   header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -54,8 +57,8 @@ export async function exportOutstandingExcel(report: OutstandingReport): Promise
       cell.alignment = { horizontal: 'right' };
     }
   }
-sheet.pageSetup.printTitlesRow = '1:7';
-sheet.pageSetup.printArea = `A1:H${sheet.rowCount}`;
+  sheet.pageSetup.printTitlesRow = '1:7';
+  sheet.pageSetup.printArea = `A1:H${sheet.rowCount}`;
   sheet.headerFooter.oddFooter = `Colour Plus — Aged Receivables (${report.currency})  |  Page &P of &N`;
   const bytes = await book.xlsx.writeBuffer();
   const blob = new Blob([new Uint8Array(bytes)], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});

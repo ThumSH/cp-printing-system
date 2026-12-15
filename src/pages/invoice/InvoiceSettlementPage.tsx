@@ -48,7 +48,9 @@ export default function InvoiceSettlementPage() {
   const [invoices, setInvoices] = useState<OutstandingInvoice[]>([]);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [currency, setCurrency] = useState<SettlementCurrency>('USD');
+  const currency: SettlementCurrency = 'USD';
+  const [invoiceDateFrom, setInvoiceDateFrom] = useState('');
+  const [invoiceDateTo, setInvoiceDateTo] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pendingInvoiceId, setPendingInvoiceId] = useState(initialInvoiceId);
   const [reference, setReference] = useState('');
@@ -100,20 +102,23 @@ export default function InvoiceSettlementPage() {
       try {
         const items = await getOutstandingInvoices(customerId);
         if (!alive) return;
+        // Fail closed if this client is pointed at an older API that still
+        // returns LKR as a settlement currency. Never mislabel LKR as USD.
+        if (items.some((item) => item.currency !== 'USD')) {
+          setInvoices([]);
+          setSelectedIds([]);
+          setError('This API still returns LKR settlement amounts. Update/restart the backend to USD-only before recording payments.');
+          return;
+        }
         setInvoices(items);
         setSelectedIds([]);
         const selectedInvoice = items.find((item) => item.id === pendingInvoiceId);
         if (selectedInvoice) {
-          setCurrency(selectedInvoice.currency);
           setSelectedIds([selectedInvoice.id]);
           setPendingInvoiceId('');
-        } else {
-          const available = items.find((item) => item.currency === currency) ?? items[0];
-          if (available) setCurrency(available.currency);
-          if (pendingInvoiceId) {
-            setError('The requested invoice is not outstanding. It may already be settled or have a zero balance.');
-            setPendingInvoiceId('');
-          }
+        } else if (pendingInvoiceId) {
+          setError('The requested invoice is not outstanding. It may already be settled or have a zero balance.');
+          setPendingInvoiceId('');
         }
       } catch (caught) {
         if (alive) {
@@ -131,14 +136,18 @@ export default function InvoiceSettlementPage() {
   }, [customerId, reloadKey]);
 
   const customer = customers.find((item) => item.id === customerId);
-  const currencies = useMemo(
-    () => Array.from(new Set(invoices.map((item) => item.currency))) as SettlementCurrency[],
-    [invoices]
-  );
-  const visibleInvoices = useMemo(
-    () => invoices.filter((item) => item.currency === currency),
-    [invoices, currency]
-  );
+  // Filter by invoice issue date (not due date or payment date).
+  // ISO yyyy-MM-dd dates can be compared lexicographically.
+  const dateRangeInvalid = Boolean(invoiceDateFrom && invoiceDateTo && invoiceDateFrom > invoiceDateTo);
+  const visibleInvoices = useMemo(() => {
+    if (dateRangeInvalid) return [];
+    return invoices.filter((item) => {
+      if (!invoiceDateFrom && !invoiceDateTo) return true;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(item.invoiceDate)) return false;
+      return (!invoiceDateFrom || item.invoiceDate >= invoiceDateFrom)
+        && (!invoiceDateTo || item.invoiceDate <= invoiceDateTo);
+    });
+  }, [invoices, invoiceDateFrom, invoiceDateTo, dateRangeInvalid]);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedInvoices = visibleInvoices.filter((item) => selectedSet.has(item.id));
   const totalOutstanding = visibleInvoices.reduce((sum, item) => sum + item.amountDue, 0);
@@ -153,8 +162,21 @@ export default function InvoiceSettlementPage() {
     setError('');
   }
 
-  function chooseCurrency(next: SettlementCurrency) {
-    setCurrency(next);
+  function changeInvoiceDateFrom(value: string) {
+    setInvoiceDateFrom(value);
+    setSelectedIds([]); // Prevent settling invoices hidden by a new filter.
+    setSuccess('');
+  }
+
+  function changeInvoiceDateTo(value: string) {
+    setInvoiceDateTo(value);
+    setSelectedIds([]);
+    setSuccess('');
+  }
+
+  function clearInvoiceDates() {
+    setInvoiceDateFrom('');
+    setInvoiceDateTo('');
     setSelectedIds([]);
     setSuccess('');
   }
@@ -169,8 +191,8 @@ export default function InvoiceSettlementPage() {
     setSelectedIds(allSelected ? [] : visibleInvoices.map((item) => item.id));
   }
 
-// Presentation only: use the existing API's visible, unpaid invoice amounts.
-// No database writes, new currency rules, or settlement-state changes.
+// Print and Excel use the currently unpaid USD invoice amounts returned by the API.
+// Date filters affect the visible snapshot and do not alter settlement records.
 function createCurrentOutstandingReport() {
   if (!customer) throw new Error('Select a customer first.');
   const now = todayLocalISO();
@@ -181,6 +203,8 @@ function createCurrentOutstandingReport() {
     currency,
     invoices: visibleInvoices,
     asOfDate: now,
+    invoiceDateFrom,
+    invoiceDateTo,
   });
 }
 
@@ -283,16 +307,14 @@ async function handleExportOutstanding() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div>
             <h2 className="text-sm font-black text-slate-800">Outstanding invoices</h2>
-            <p className="mt-1 text-xs text-slate-500">Only unpaid invoices are available for selection. Print / Excel use the currently selected currency.</p>
+            <p className="mt-1 text-xs text-slate-500">Only currently unpaid USD invoices appear. Invoice-date filters also apply to Print Outstanding and Export Excel.</p>
           </div>
           <div className="flex items-center gap-2">
-            {currencies.length > 0 && <select aria-label="Settlement currency" value={currency} onChange={(e) => chooseCurrency(e.target.value as SettlementCurrency)} disabled={saving} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold">
-              {currencies.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>}
-            <button type="button" onClick={handlePrintOutstanding} disabled={!customerId || loadingInvoices || saving || visibleInvoices.length === 0} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40" title="Print current outstanding invoices for selected currency">
+            <span className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700" aria-label="Settlement currency USD">USD</span>
+            <button type="button" onClick={handlePrintOutstanding} disabled={!customerId || loadingInvoices || saving || visibleInvoices.length === 0} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40" title="Print outstanding USD invoices">
               <Printer className="h-4 w-4" /> Print Outstanding
             </button>
-            <button type="button" onClick={() => void handleExportOutstanding()} disabled={!customerId || loadingInvoices || saving || visibleInvoices.length === 0} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40" title="Export selected currency outstanding invoices as Excel">
+            <button type="button" onClick={() => void handleExportOutstanding()} disabled={!customerId || loadingInvoices || saving || visibleInvoices.length === 0} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40" title="Export outstanding USD invoices as Excel">
               <FileSpreadsheet className="h-4 w-4" /> Export Excel
             </button>
             <button type="button" onClick={() => setReloadKey((key) => key + 1)} disabled={!customerId || loadingInvoices || saving} className="rounded-lg border border-slate-300 p-2 text-slate-600 disabled:opacity-40" title="Refresh invoices">
@@ -300,18 +322,50 @@ async function handleExportOutstanding() {
             </button>
           </div>
         </div>
+        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-slate-50/50 px-5 py-4">
+          <label className="block text-xs font-bold text-slate-600">
+            Invoice date from
+            <input type="date" value={invoiceDateFrom} max={invoiceDateTo || undefined}
+              onChange={(e) => changeInvoiceDateFrom(e.target.value)} disabled={saving}
+              className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal text-slate-900" />
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Invoice date to
+            <input type="date" value={invoiceDateTo} min={invoiceDateFrom || undefined}
+              onChange={(e) => changeInvoiceDateTo(e.target.value)} disabled={saving}
+              className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal text-slate-900" />
+          </label>
+          <button type="button" onClick={clearInvoiceDates}
+            disabled={saving || (!invoiceDateFrom && !invoiceDateTo)}
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40">
+            Clear dates
+          </button>
+          {customerId && !loadingInvoices && !dateRangeInvalid && (
+            <span className="text-xs text-slate-500">
+              Showing {visibleInvoices.length} of {invoices.length} outstanding USD invoice(s)
+            </span>
+          )}
+        </div>
+        {dateRangeInvalid && (
+          <p role="alert" className="border-b border-red-100 bg-red-50 px-5 py-3 text-sm text-red-700">
+            Invoice date from cannot be after invoice date to.
+          </p>
+        )}
         {loadingInvoices ? (
           <div className="flex items-center justify-center gap-2 p-12 text-sm text-slate-500"><Loader2 className="h-5 w-5 animate-spin" /> Loading outstanding invoices...</div>
         ) : !customerId ? (
           <div className="p-12 text-center text-sm text-slate-400">Select a customer to view their unpaid invoices.</div>
         ) : invoices.length === 0 ? (
           <div className="p-12 text-center text-sm text-emerald-700">No unpaid invoices found for this customer.</div>
+        ) : visibleInvoices.length === 0 ? (
+          <div className="p-12 text-center text-sm text-slate-500">No outstanding invoices match the selected invoice-date range.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-180 text-sm">
+            <table className="w-full min-w-220 text-sm">
               <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Invoice</th>
+                  <th className="px-4 py-3">Invoice Date</th>
                   <th className="px-4 py-3">Date Due</th>
                   <th className="px-4 py-3 text-right">Amount Due</th>
                   <th className="px-4 py-3">Description</th>
@@ -327,6 +381,7 @@ async function handleExportOutstanding() {
                 {visibleInvoices.map((item) => (
                   <tr key={item.id} className={selectedSet.has(item.id) ? 'bg-blue-50' : 'hover:bg-slate-50'}>
                     <td className="px-4 py-3 font-bold text-slate-800"><Link className="hover:text-blue-600 hover:underline" to={`/invoice/${item.id}`}>{item.invoiceNumber}</Link></td>
+                    <td className="px-4 py-3 text-slate-600">{formatDate(item.invoiceDate)}</td>
                     <td className="px-4 py-3 text-slate-600">{formatDate(item.dateDue)}</td>
                     <td className="px-4 py-3 text-right font-semibold text-slate-700">{money(item.amountDue, item.currency)}</td>
                     <td className="max-w-xs px-4 py-3 text-slate-600">{item.description || '—'}</td>
@@ -339,7 +394,7 @@ async function handleExportOutstanding() {
         )}
         {customerId && !loadingInvoices && (
           <div className="flex flex-wrap justify-between gap-4 border-t border-slate-200 bg-slate-50 px-5 py-4 text-sm">
-            <div className="text-slate-600">Outstanding: <strong>{money(totalOutstanding, currency)}</strong> <span className="ml-3">Selected: {selectedInvoices.length} invoice(s)</span></div>
+            <div className="text-slate-600">{invoiceDateFrom || invoiceDateTo ? 'Filtered outstanding' : 'Outstanding'}: <strong>{money(totalOutstanding, currency)}</strong> <span className="ml-3">Selected: {selectedInvoices.length} invoice(s)</span></div>
             <div className="font-black text-blue-700">Payment total: {money(selectedTotal, currency)}</div>
           </div>
         )}

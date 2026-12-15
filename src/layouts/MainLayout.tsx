@@ -143,6 +143,12 @@ const NAV_GROUPS: NavGroup[] = [
   icon: History,
   roles: ['Accounts']
 },
+{
+  name: 'All Customer Outstanding',
+  href: '/invoice/outstanding-report',
+  icon: FileText,
+  roles: ['Accounts'],
+},
     ],
   },
 ];

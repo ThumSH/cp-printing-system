@@ -1,4 +1,5 @@
 import type { OutstandingInvoice, SettlementCurrency } from '../types/invoiceSettlement';
+import { companyLogoUrl, printWhenLogoReady } from './reportBranding';
 
 // Presentation-only report builder. Does not mutate amounts or settlement state.
 export interface OutstandingReportRow {
@@ -17,6 +18,8 @@ export interface OutstandingReport {
   customerName: string;
   customerTelephone: string;
   asOfDate: string;
+  invoiceDateFrom?: string;
+  invoiceDateTo?: string;
   currency: SettlementCurrency;
   rows: OutstandingReportRow[];
   totals: Omit<OutstandingReportRow, 'invoiceNumber' | 'dueDate'>;
@@ -36,6 +39,12 @@ export const displayOutstandingDate = (value: string): string => {
 export const displayOutstandingMoney = (amount: number): string => amount.toLocaleString('en-US', {
   minimumFractionDigits: 2, maximumFractionDigits: 2,
 });
+export const displayOutstandingInvoiceDateRange = (report: OutstandingReport): string => {
+  if (!report.invoiceDateFrom && !report.invoiceDateTo) return 'Invoice dates: All';
+  const start = report.invoiceDateFrom ? displayOutstandingDate(report.invoiceDateFrom) : 'Beginning';
+  const end = report.invoiceDateTo ? displayOutstandingDate(report.invoiceDateTo) : 'Today';
+  return `Invoice dates: ${start} – ${end}`;
+};
 
 export function makeOutstandingReport(args: {
   customerCode: string;
@@ -44,14 +53,25 @@ export function makeOutstandingReport(args: {
   currency: SettlementCurrency;
   invoices: OutstandingInvoice[];
   asOfDate: string;
+  invoiceDateFrom?: string;
+  invoiceDateTo?: string;
 }): OutstandingReport {
   if (!isISODate(args.asOfDate)) throw new Error('Invalid report date.');
+  if (args.invoiceDateFrom && !isISODate(args.invoiceDateFrom)) throw new Error('Invalid invoice date from.');
+  if (args.invoiceDateTo && !isISODate(args.invoiceDateTo)) throw new Error('Invalid invoice date to.');
+  if (args.invoiceDateFrom && args.invoiceDateTo && args.invoiceDateFrom > args.invoiceDateTo)
+    throw new Error('Invoice date from cannot be after invoice date to.');
   if (!args.customerCode || !args.customerName) throw new Error('Select a customer before generating the report.');
   const asOfDay = Date.parse(`${args.asOfDate}T00:00:00Z`) / 86_400_000;
   const rows = args.invoices.map((invoice) => {
     if (invoice.currency !== args.currency) {
       throw new Error('Multiple currencies were found in the selected report. Choose one currency.');
     }
+    if ((args.invoiceDateFrom || args.invoiceDateTo) && (
+      !isISODate(invoice.invoiceDate) ||
+      (args.invoiceDateFrom && invoice.invoiceDate < args.invoiceDateFrom) ||
+      (args.invoiceDateTo && invoice.invoiceDate > args.invoiceDateTo)
+    )) throw new Error(`Invoice ${invoice.invoiceNumber} is outside the report's invoice-date range.`);
     if (!isISODate(invoice.dateDue)) {
       throw new Error(`Invoice ${invoice.invoiceNumber} has an invalid due date.`);
     }
@@ -85,7 +105,8 @@ export function makeOutstandingReport(args: {
   }
   return {customerCode: args.customerCode, customerName: args.customerName,
     customerTelephone: args.customerTelephone || '', currency: args.currency,
-    asOfDate: args.asOfDate, rows, totals};
+    asOfDate: args.asOfDate, invoiceDateFrom: args.invoiceDateFrom,
+    invoiceDateTo: args.invoiceDateTo, rows, totals};
 }
 
 const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -105,7 +126,9 @@ export function printOutstandingReport(report: OutstandingReport): void {
 <style>
 @page { size: A4 portrait; margin: 11mm 9mm 13mm; }
 body { font: 9px Arial, sans-serif; color: #111; }
-header { text-align: center; padding-bottom: 16px; }
+header { text-align: center; padding-bottom: 13px; }
+.brand { display:flex; align-items:center; justify-content:center; gap:12px; }
+.brand img { width:54px; height:54px; object-fit:contain; }
 header h1 { margin: 0; font-size: 15px; } header h2 { margin: 4px 0 0; font-size: 13px; }
 .meta { display: flex; justify-content: space-between; margin-bottom: 12px; font-size: 10px; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
@@ -116,17 +139,17 @@ th:nth-child(1) { width: 20%; } th:nth-child(2) { width: 13%; }
 th:nth-child(n+3) { text-align: right; } .number { text-align: right; white-space: nowrap; }
 tbody tr { break-inside: avoid; } .total { border-top: 1px solid #111; font-weight: bold; }
 .total:last-child { border-bottom: 2px double #111; }
-.note { margin-top: 14px; font-size: 10px; }
 </style></head><body>
-<header><h1>COLOUR PLUS PRINTING SYSTEMS (PVT) LTD</h1><h2>Aged Receivables</h2><h2>As of ${escapeHtml(displayOutstandingDate(report.asOfDate))}</h2></header>
+<header><div class="brand"><img id="cp-report-logo" alt="Colour Plus logo" src="${escapeHtml(companyLogoUrl())}" />
+<div><h1>COLOUR PLUS PRINTING SYSTEMS (PVT) LTD</h1><h2>Aged Receivables</h2>
+<h2>As of ${escapeHtml(displayOutstandingDate(report.asOfDate))}</h2></div></div></header>
 <div class="meta"><span>Customer: ${escapeHtml(report.customerCode)} — ${escapeHtml(report.customerName)}</span>
 <span>Currency: ${escapeHtml(report.currency)} · Printed: ${escapeHtml(new Date().toLocaleString('en-GB'))}</span></div>
+<div class="meta"><span>${escapeHtml(displayOutstandingInvoiceDateRange(report))}</span></div>
 <table><thead><tr><th>Customer ID / Customer</th><th>Invoice/CM #</th>
 <th>Not Due</th><th>0–30</th><th>31–60</th><th>61–90</th><th>Over 90 days</th><th>Amount Due</th></tr></thead>
 <tbody>${dataRows || '<tr><td colspan="8">No outstanding invoices.</td></tr>'}
 ${totalsRow('Customer Total')}${totalsRow('Report Total')}</tbody></table>
-<div class="note">All figures in ${escapeHtml(report.currency)}. Positive amounts indicate an outstanding balance.
-This is a current outstanding-invoice snapshot; it is not a historical ledger.</div>
 </body></html>`;
   const iframe = document.createElement('iframe');
   iframe.title = 'Aged Receivables Print';
@@ -139,7 +162,5 @@ This is a current outstanding-invoice snapshot; it is not a historical ledger.</
   const removeFrame = () => { if (!removed) { removed = true; iframe.remove(); } };
   win.addEventListener('afterprint', removeFrame, {once: true});
   window.setTimeout(removeFrame, 60_000);
-  window.setTimeout(() => {
-    try { win.focus(); win.print(); } catch { removeFrame(); }
-  }, 200);
+  printWhenLogoReady(doc, win, removeFrame);
 }

@@ -49,6 +49,8 @@ export default function CustomerReceivablesPage() {
   const [loadingReport, setLoadingReport] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<ViewFilter>('All');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -99,11 +101,21 @@ export default function CustomerReceivablesPage() {
     return () => { active = false; };
   }, [customerId, asOf, refreshKey]);
 
+  // Only filter the displayed invoice table by invoice date.
+  // Existing receivables summaries and receipt history remain unchanged.
+  const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
   const visibleInvoices = useMemo(() => {
     const invoices = report?.invoices ?? [];
-    if (filter === 'All') return invoices;
-    return invoices.filter((invoice) => invoice.status === filter);
-  }, [report, filter]);
+    if (invalidDateRange) return [];
+    return invoices.filter((invoice) => {
+      if (filter !== 'All' && invoice.status !== filter) return false;
+      const date = invoice.invoiceDate;
+      if ((fromDate || toDate) && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+      if (fromDate && date < fromDate) return false;
+      if (toDate && date > toDate) return false;
+      return true;
+    });
+  }, [report, filter, fromDate, toDate, invalidDateRange]);
 
   const unpaidCount = report?.invoices.filter((i) => i.status === 'Unpaid').length ?? 0;
   const paidCount = report?.invoices.filter((i) => i.status === 'Settled').length ?? 0;
@@ -172,25 +184,46 @@ export default function CustomerReceivablesPage() {
             {report.needsReviewCount > 0 && <span className="rounded-lg bg-red-50 px-3 py-2 text-sm font-bold text-red-700">{report.needsReviewCount} invoice(s) need amount review</span>}
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-2">
-            {report.currencySummaries.map((summary) => (
-              <section key={summary.currency} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="mb-3 text-sm font-black text-slate-800">{summary.currency} Summary</div>
-                <div className="grid grid-cols-3 gap-3">
-                  <Metric label="Invoiced" value={currencyTotal(summary.totalInvoiced, summary.currency)} />
-                  <Metric label="Paid" value={currencyTotal(summary.totalPaid, summary.currency)} />
-                  <Metric label="Outstanding" value={currencyTotal(summary.outstanding, summary.currency)} highlight />
-                </div>
-                <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs sm:grid-cols-5">
-                  <AgeMetric label="Not due" value={summary.notDue} />
-                  <AgeMetric label="0–30" value={summary.days0To30} />
-                  <AgeMetric label="31–60" value={summary.days31To60} />
-                  <AgeMetric label="61–90" value={summary.days61To90} />
-                  <AgeMetric label="90+ days" value={summary.over90Days} />
-                </div>
-              </section>
-            ))}
-          </div>
+         
+<div className="grid grid-cols-1 gap-4">
+  {report.currencySummaries
+    .filter((summary) => summary.currency === 'USD')
+    .map((summary) => (
+      <section
+        key={summary.currency}
+        className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+      >
+        <div className="mb-3 text-sm font-black text-slate-800">
+          {summary.currency} Summary
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          <Metric
+            label="Invoiced"
+            value={currencyTotal(summary.totalInvoiced, summary.currency)}
+          />
+          <Metric
+            label="Paid"
+            value={currencyTotal(summary.totalPaid, summary.currency)}
+          />
+          <Metric
+            label="Outstanding"
+            value={currencyTotal(summary.outstanding, summary.currency)}
+            highlight
+          />
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-xs sm:grid-cols-5">
+          <AgeMetric label="Not due" value={summary.notDue} />
+          <AgeMetric label="0–30" value={summary.days0To30} />
+          <AgeMetric label="31–60" value={summary.days31To60} />
+          <AgeMetric label="61–90" value={summary.days61To90} />
+          <AgeMetric label="90+ days" value={summary.over90Days} />
+        </div>
+      </section>
+    ))}
+</div>
+
 
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -198,10 +231,39 @@ export default function CustomerReceivablesPage() {
                 <h2 className="text-sm font-black text-slate-800">All Customer Invoices</h2>
                 <p className="mt-1 text-xs text-slate-500">Settled invoices remain in history. Age buckets are based on days past due.</p>
               </div>
-              <select aria-label="Filter invoices" value={filter} onChange={(e) => setFilter(e.target.value as ViewFilter)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
-                {allFilters.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
-              </select>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="text-xs font-bold text-slate-600">
+                  Invoice date from
+                  <input type="date" value={fromDate} max={toDate || undefined}
+                    onChange={(e) => setFromDate(e.target.value)}
+                    className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" />
+                </label>
+                <label className="text-xs font-bold text-slate-600">
+                  Invoice date to
+                  <input type="date" value={toDate} min={fromDate || undefined}
+                    onChange={(e) => setToDate(e.target.value)}
+                    className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" />
+                </label>
+                <button type="button" onClick={() => { setFromDate(''); setToDate(''); }}
+                  disabled={!fromDate && !toDate}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40">
+                  Clear dates
+                </button>
+                <select aria-label="Filter invoices" value={filter} onChange={(e) => setFilter(e.target.value as ViewFilter)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                  {allFilters.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+                </select>
+              </div>
             </div>
+            {invalidDateRange && (
+              <p role="alert" className="px-5 pt-3 text-sm font-semibold text-red-600">
+                From Date must be on or before To Date.
+              </p>
+            )}
+            {(fromDate || toDate) && !invalidDateRange && (
+              <p className="px-5 pt-3 text-xs text-slate-500">
+                Showing {visibleInvoices.length} of {report.invoices.length} invoices by invoice date. Summary totals above remain unchanged.
+              </p>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full min-w-310 text-sm">
                 <thead className="bg-slate-50 text-left text-[11px] font-black uppercase text-slate-500">

@@ -45,6 +45,7 @@ import WorkerCutReportSearchPage from './pages/worker/WorkerCutReportSearchPage'
 import WorkerProductionReportPage from './pages/worker/WorkerProductionReportPage';
 import InvoiceSettlementPage from './pages/invoice/InvoiceSettlementPage';
 import CustomerReceivablesPage from './pages/invoice/CustomerReceivablesPage';
+import AllCustomerOutstandingPage from './pages/invoice/AllCustomerOutstandingPage';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -123,6 +124,14 @@ function App() {
   element={
     <RoleRoute allowedRoles={['Admin', 'SuperAdmin', 'Accounts']}>
       <CustomerReceivablesPage />
+    </RoleRoute>
+  }
+/>
+<Route
+  path="outstanding-report"
+  element={
+    <RoleRoute allowedRoles={['Admin', 'SuperAdmin', 'Accounts']}>
+      <AllCustomerOutstandingPage />
     </RoleRoute>
   }
 />
