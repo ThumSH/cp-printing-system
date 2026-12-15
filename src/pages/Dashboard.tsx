@@ -14,6 +14,7 @@ import { useAuthStore } from '../store/authStore';
 import { PieChart, MiniDonut, ProgressBar, HorizontalBarChart } from '../components/MiniChart';
 import { StoreInRecord } from '../store/inventoryStore';
 import { useDashboardStore, DashboardData, StyleOverview, AccountsDashboardData } from '../store/dashboardStore';
+import AccountsReceivablesOverview from '../pages/dashboard/AccountsReceivablesOverview';
 
 interface StoreInStyleSummary {
   key: string; styleNo: string; customerName: string; bulkQty: number;
@@ -842,6 +843,7 @@ function AccountsDashboard({
           delay={0.2}
         />
       </div>
+      <AccountsReceivablesOverview />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card title="Monthly Accounts Snapshot" icon={BarChart2} className="lg:col-span-2">
